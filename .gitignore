@@ -3,6 +3,6 @@
 __pycache__/
 *.pyc
 .plot_deps/
-tmp/
 ._*
-data/*
+/data/dyadic/
+output

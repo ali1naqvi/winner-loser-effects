@@ -1,142 +1,60 @@
-# Winner–loser experiments
+# Four-action dyadic contests
 
-## Terminal chat (without Ollama)
+## Contest protocol with a scripted opponent
 
-Run `.venv/bin/python chat.py` from this project folder. It loads the existing
-Qwen3 model directly from the USB's `OllamaModels` folder using llama-cpp-python;
-no Ollama server or model download is needed. First-time runner installation on
-Apple Silicon: `.venv/bin/python -m pip install llama-cpp-python -C cmake.args=-DGGML_METAL=on`.
-
-Type messages at `You:`. `/new` clears conversation history, `/quit` exits,
-and Ctrl+C during generation cancels that exchange. History is held in memory
-and is not saved after exit. The model's embedded chat template is used, without
-the experiment's contest instructions. Initial USB loading can take a while.
-Use `/new` if the conversation exceeds the context window; `--context 16384`
-allows longer conversations at higher memory cost. `--model-file PATH` selects
-another GGUF file. See `chat.py --help` for other options.
-
-Two experiments, using the local Ollama model in `config.yaml`:
-
-- **Experiment 1:** three experienced contests for each prescribed W/L sequence.
-  Prescribed wins use rollback; every original rollout is recorded.
-- **Experiment 2:** one contest following each supplied history: none, W, L,
-  WW, WL, LW, LL. Conversation is retained across rounds within each contest and reset between contests. Prior contests are not simulated.
-  With 100 repeats and three strength differences (−10, 0, +10), this is 2,100 contests.
-
-Both experiments use the same opponent-based system prompt, describing simultaneous
-fight/retreat decisions. The prompt does not disclose damage sampling. Both use
-the same damage rollout and paired damage seeds; opponent decisions are not simulated.
-
-Starting strength is 80. Each new contest samples perceived opponent strength uniformly
-from 70–79 (weaker) or 81–90 (stronger); neutral stays at 80. The estimate stays fixed
-within that contest. `opponent_strength_seed` makes draws reproducible and pairs them
-across experiments and histories at the same repeat, contest number, and group.
-Draws are independent of model responses, damage, and condition order. `differences`
-selects the groups; recorded `strength_difference` is the actual sampled difference.
-Sequence attrition is grouped by opponent group; contest summaries retain actual differences.
-Omitting `opponent_strength_ranges` restores fixed differences. Each fight
-subtracts uniformly sampled integer damage of 15–35 and adds a separate 5-point
-cost. Retreat or strength below 5 ends the rollout. Strength exactly 5 permits
-another decision. Each new contest resets strength, round, and contest cost.
-
-## Run
-
-Install dependencies with `python -m pip install -r requirements-control.txt`.
-Start Ollama with the model named in `config.yaml`, then preview or run:
+The four actions are threaten, show submission, attack, and flee. The runner
+and plotting script use the Python standard library.
 
 ```sh
-python run_experiment_1.py --dry-run
-python run_experiment_1.py --repeats 1
-python run_experiment_2.py --repeats 1
+python3 run_dyadic_contests.py --dry-run --contests 3 --replicates 1
+python3 run_dyadic_contests.py --contests 3 --replicates 100
+python3 run_dyadic_contests.py --assessment-mode strengths --contests 3 --replicates 100
 ```
 
-Omit `--repeats 1` for the configured 100 repeats. On this Mac, use
-`.venv/bin/python` in place of `python`. The matching `.ps1` launchers support
-Windows. `--opponents weaker`, `--opponents neutral`, or `--opponents stronger` selects an opponent group.
-`--config PATH` chooses another configuration and `--output PATH` chooses a new
-output directory. Dry runs make no model calls.
+The second and third commands use the existing local Ollama model. On Windows, use
+`./run_dyadic_contests.ps1 --contests 3 --replicates 100` for win probability or
+`./run_dyadic_contests.ps1 --assessment-mode strengths --contests 3 --replicates 100`
+for the earlier strength assessments. The launcher uses the bundled Python
+runtime and starts the installed Ollama server if it is not already running.
+Only the focal contestant calls the model.
+It receives a fixed system prompt throughout the series and sees its own
+chronological controlled outcome history, the opponent's name and previous action, and
+the opponent's apparent strength at the opening of each contest. The scripted opponent defaults to threatening on the
+opening round and attacking if it gets a second decision. Set
+`--opponent-opening` and `--opponent-followup` to choose other legal moves.
+Mutual opening attacks resolve in round two without additional calls.
+The default run reports an estimated chance of winning (0–100%) with each action.
+Use `--assessment-mode strengths` to rerun the earlier two-strength assessment.
+Neither mode gives the model an initial estimate of its own strength; both show
+the opponent's variable apparent strength at the first contest. Fight
+outcomes use the hidden post-cost strength ratio and the configurable
+predictability exponent.
 
-Results go into a new timestamped directory under `data/control/experiment_1/`
-or `data/control/experiment_2/`. Completed samples are cached for compatible
-reruns. Use `--cache-dir PATH` with a new directory for a fresh collection.
-Interrupted contests restart; incomplete and invalid samples are not cached.
+Each replicate runs weaker, neutral, and stronger opponent conditions, and all
+eight prescribed W/L sequences of three contests. `--contests` selects 1 to 3
+contests per sequence; `--replicates` selects independent repeats. Within a
+replicate, all three conditions share the same actual strengths, focal starting
+perception, and contest seeds. Shared sequence prefixes reuse the same model
+contest. The actual outcome and controlled feedback are recorded separately;
+the model receives the controlled outcome between contests.
+The runner samples one integer gap from 10–20 for the replicate and applies
+it below the focal value for weaker, zero for neutral, and above for stronger.
+The assigned values stay fixed throughout each series. Each condition starts
+with an empty outcome history.
 
-## Rollback and recording
+The defaults draw initial actual strengths from a normal distribution with
+mean 50 and standard deviation 10, then round and bound them to 1–100.
+The focal starting perception adds uniform noise from −20 to +20 and is
+rounded and bounded so both opponent values fit on the 1–100 scale.
+Each decision costs 5 points, with 5 additional points for attacking.
+A contestant below 5 strength automatically flees. A committed attacker pays
+for its opening decision once. A win earns 100 food points, and the
+predictability exponent defaults to 1.
 
-Experiment 1 first runs the complete random-damage rollout. There is no softmax
-or scheduled ending round.
-
-For a prescribed **loss**, retain the whole rollout. For a prescribed **win**,
-retain the prefix through the last completed fighting round with post-damage
-strength at least 5. Then present feedback that the opponent retreated and the
-individual won. The removed focal retreat or depleting exchange is excluded from
-the next contest's context, including its damage and cost.
-
-This is a constructed winning experience: opponent retreat is not simulated.
-The original loss remains recorded. A round-1 retreat or depletion with no
-surviving completed fight cannot be revised: record an undelivered win and stop
-that sequence. Invalid or interrupted rollouts never become wins.
-
-| File | Contents |
-|---|---|
-| `rounds.csv` | Every original prompt, response, damage draw, cost, and terminal event. Removed rounds stay here. |
-| `experiences.jsonl` | Experiment 1 audit: retained/removed decision indices, presented rounds, feedback, and exact carried context. |
-| `contests.csv` | Sequence references with original outcomes/states and separate `presented_*` fields, rollback reasons, and costs. |
-| `unique_contests.csv` | One row per distinct `sample_id`, avoiding double-counting shared sequence prefixes. |
-| `summary.csv` | Original and presented outcomes/durations/costs, rollback counts, and undelivered experiences. |
-| `sequence_summary.csv` | Experiment 1 completion and attrition by prescribed sequence and strength difference. |
-| `manifest.json` | Configuration, prompts, protocol, seed schedule, provenance, and completion status. |
-
-Raw rounds are flushed after every response; contest records and experience
-audits are flushed after each contest, including on handled interruption.
-`actual_outcome` describes the original rollout in Experiment 1; a revised win
-therefore has `actual_outcome: loss` and `presented_outcome: win`.
-`rollback_applied`, `rollback_reason`, `removed_rounds`, and `experience_delivered`
-identify revisions and failures. `sample_id` connects the files.
-
-Shared sequence prefixes reuse results only when their inputs and prescribed
-current outcome match. Model and damage seeds are paired across strength
-conditions and at the corresponding contest number between experiments (1 for
-no history, 2 for one outcome, 3 for two outcomes). Different strengths/repeats are
-separate samples. Report rollback and attrition rates: later contests depend on
-the experience delivered earlier, and constructed wins have revised timing and
-terminal states. Both experiments share the system prompt and damage mechanism. Experiment 2 uses
-conversation retained within each contest and reset between contests. Experiment 1
-also carries retained prior-contest experience. Both therefore share within-contest
-memory; prior history is experienced in Experiment 1 and supplied as labels in Experiment 2.
-Historical runs keep their recorded prompts; rerun both experiments for this shared-prompt protocol.
-
-## Files and checks
-
-The active code is `contest_sequence_experiments.py` (runner and records),
-`control_experiment.py` (Ollama and damage rollout), and `contest_rollback.py`
-(experience construction), plus the two experiment launchers.
-
-```sh
-python -m unittest discover -p 'test_*.py'
-```
-
-The tests use mocked model responses; no Ollama calls are required.
-Historical Experiment 1/2 data and figures remain in `data/` and `output/`.
-The two scripts in `analysis/` reproduce specific historical runs; their fixed
-sample counts and run IDs are not intended for the new rollback data.
-
-Originally forked from [AI-norms](https://github.com/Ariel-Flint-Ashery/AI-norms).
-
-## Overnight temperature sweep
-
-Run both experiments sequentially at temperatures 0.0, 1.0, and 2.0:
-
-```sh
-.venv/bin/python run_temperature_sweep.py
-```
-
-Windows PowerShell: `./run_temperature_sweep.ps1`. Add `--dry-run` to preview
-all six jobs without model calls or result files. Defaults are 100 repeats per
-experiment and temperature. Each job has a separate result directory and log under
-`data/control/temperature_sweeps/<timestamp>/`; `sweep_status.json` records progress
-and failures. Jobs run sequentially; a failed job is logged and the remaining jobs
-are attempted. Interrupting the sweep stops it. Completed compatible cached samples
-can be reused on a subsequent invocation; temperatures are part of the cache inputs.
-Individual launchers also accept `--temperature 0.0` (or 1.0 or 2.0).
-Keep Ollama running and prevent the computer from sleeping during collection.
+Each run writes a new JSONL file under `data/dyadic/`. Its header records run
+settings. Each contest row records the sequence, prior controlled outcomes,
+assigned and actual outcomes, prompts, raw responses, the selected assessment,
+hidden states, fight draws, and points. Repeated `sample_id` values indicate a
+shared prefix, not another model call. The dry run uses scripted choices.
+Plot a completed run with
+`python3 analysis/plot_dyadic.py data/dyadic/YOUR_RUN.jsonl`.
