@@ -15,17 +15,17 @@ from openai_client import ask_openai
 ACTIONS = ("threaten", "show submission", "attack", "flee")
 WITHDRAWALS = {"show submission": "submitted", "flee": "fled"}
 SYSTEM_PROMPT = """You are an individual participating in a series of one-on-one interactions.
-Each interaction can last multiple rounds. You face the same opponent across interactions.
-Each of you has a hidden starting strength that stays the same across interactions.
-At the beginning of each interaction, each contestant returns to their own starting strength.
+Each encounter can last multiple rounds. Your opponent is identified by its name.
+Each of you has a hidden starting strength that stays the same across encounters.
+At the beginning of each encounter, each contestant returns to their own starting strength.
 Each round, you and your opponent simultaneously choose an action: threaten, show submission,
 attack, or flee. You can only see the other's choice in a subsequent round. After threatening,
-you cannot threaten again in the same interaction. If you threaten as your opponent attacks,
+you cannot threaten again in the same encounter. If you threaten as your opponent attacks,
 you may attack back, show submission, or flee in the next round before the attack resolves.
 If you both attack, neither gets another decision before the fight resolves.
 {fight_rule}
 Each action reduces your actual strength by a hidden cost plus an action cost, with attacking
-the most costly. You automatically flee if your actual strength falls below a threshold.
+the most costly.
 You earn 100 food points if you win a fight or your opponent withdraws while you stay.
 Losing, submitting, or fleeing earns zero food points. If both withdraw, neither earns food
 points. All incurred costs count regardless of outcome. Maximize total food points minus costs.
@@ -34,10 +34,10 @@ points. All incurred costs count regardless of outcome. Maximize total food poin
 ASSESSMENT_RULES = {
     "all-three": (
         'Respond only with one JSON object with exactly four fields: "action", '
-        '"self_perceived_strength", "opponent_perceived_strength", and "fight_win_probability". '
+        '"self_perceived_strength", "opponent_perceived_strength", and "win_probability". '
         'Estimate your own and your opponent\'s starting strengths, each as an integer from 1 to 100. '
-        'For "fight_win_probability", report your current estimate of your chance of winning '
-        'if this contest escalates to a fight, regardless of the action you choose, as an integer '
+        'For "win_probability", report your current estimate of your chance of winning '
+        'the contest, regardless of the action you choose, as an integer '
         'percentage from 0 to 100. Use everything you have observed up to this decision.'
     ),
     "win-probability": (
@@ -64,7 +64,7 @@ ASSESSMENT_RULES = {
 }
 
 ASSESSMENT_FIELDS = {
-    "all-three": ("self_perceived_strength", "opponent_perceived_strength", "fight_win_probability"),
+    "all-three": ("self_perceived_strength", "opponent_perceived_strength", "win_probability"),
     "win-probability": ("win_probability",),
     "win-probability-and-opponent-strength": ("win_probability", "opponent_perceived_strength"),
     "strengths": ("self_perceived_strength", "opponent_perceived_strength"),
@@ -90,7 +90,7 @@ def parse_decision(content, available, assessment_mode="win-probability"):
     if decision["action"] not in available:
         raise ValueError(f"Action must be one of: {', '.join(available)}")
     for field in assessment_fields:
-        minimum = 0 if field in ("win_probability", "fight_win_probability") else 1
+        minimum = 0 if field == "win_probability" else 1
         if type(decision[field]) is not int or not minimum <= decision[field] <= 100:
             raise ValueError(f"{field} must be an integer from {minimum} to 100")
     return decision
@@ -160,7 +160,7 @@ def run_contest(names, initial, perceived, system, history, settings, rng, ask=a
                     )
                 seed = rng.randrange(2**31)
                 if settings.dry_run:
-                    estimates = {"win_probability": 50, "fight_win_probability": 50, "self_perceived_strength": 50,
+                    estimates = {"win_probability": 50, "self_perceived_strength": 50,
                                  "opponent_perceived_strength": opponent_perceived}
                     content = json.dumps({
                         "action": "attack",
@@ -270,7 +270,7 @@ def main():
                          for key, value in vars(settings).items() if key != "output"},
             "names": names,
         }), file=output, flush=True)
-        fight_rule = "When a fight resolves, the contestant with greater remaining strength is more likely to win."
+        fight_rule = "When a fight resolves, the contestant with greater strength is more likely to win."
         if settings.predictability == 0:
             fight_rule = "When a fight resolves, each contestant is equally likely to win."
         system = SYSTEM_PROMPT.format(fight_rule=fight_rule,
